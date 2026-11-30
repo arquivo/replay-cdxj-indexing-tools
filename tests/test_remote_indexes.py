@@ -195,6 +195,20 @@ class TestRemoteSearch:
         # One request per shard touched, not one per block
         assert len(shard_gets) == len(set(shard_gets)) <= len(shards)
 
+    @pytest.mark.parametrize("index", ["zipnum/index.idx", "flat/index.cdxj"])
+    def test_server_compressing_on_the_fly(self, index_root, http_server, index):
+        query = ("--url", "https://site11.pt/", "--matchType", "domain")
+        local = _search(*query, os.path.join(index_root, index))
+        http_server.reset()
+        http_server.compress = True
+        try:
+            remote = _search(*query, http_server.url(index))
+        finally:
+            http_server.compress = False
+        assert remote == local
+        assert local[0] == 0 and local[1]
+        assert all(rng is not None for rng in http_server.ranged_gets())
+
     @pytest.mark.usefixtures("s3_endpoint")
     def test_s3_prefix_and_wildcard_discovery(self, index_root):
         local = _search("--surt", "pt,site07)/page/0287", f"{index_root}/flat/index.cdxj")

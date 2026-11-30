@@ -2,15 +2,18 @@
 Local stand-ins for remote index locations, used by the remote-access tests.
 
 RangeHTTPServer serves a directory over HTTP with single byte-range support and
-records every request, so tests can count them. S3 is served by moto's local
+records every request, so tests can count them. It can also compress responses
+on the fly, as Apache mod_deflate or nginx gzip do. S3 is served by moto's local
 server. Both listen on 127.0.0.1 only; no test talks to an external host.
 """
 
 import contextlib
+import gzip
 import os
 import re
 import threading
 from http import HTTPStatus
+from http.client import HTTPMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, Iterator, List, Optional, Tuple
 from urllib.parse import unquote, urlsplit
@@ -20,6 +23,7 @@ import pytest
 from replay_cdxj_indexing_tools import storage
 
 _RANGE_RE = re.compile(r"^bytes=(\d+)-(\d*)$")
+_ZERO_QUALITY_RE = re.compile(r"^\s*q\s*=\s*0(\.0*)?\s*$")
 # AWS settings that would point the S3 tests at another profile, session or endpoint
 _INHERITED_AWS_SETTINGS = ("AWS_PROFILE", "AWS_SESSION_TOKEN", "AWS_ENDPOINT_URL")
 
@@ -45,6 +49,15 @@ def tool_args(args: List[str], **values: str) -> List[str]:
     return [arg.format(**values) for arg in args]
 
 
+def _accepts_gzip(accept_encoding: Optional[str]) -> bool:
+    """Whether an Accept-Encoding header value allows a gzip response."""
+    for item in (accept_encoding or "").split(","):
+        coding, _, params = item.partition(";")
+        if coding.strip().lower() in ("gzip", "*") and not _ZERO_QUALITY_RE.match(params):
+            return True
+    return False
+
+
 class _RangeHandler(BaseHTTPRequestHandler):
     server: "RangeHTTPServer"
 
@@ -62,6 +75,7 @@ class _RangeHandler(BaseHTTPRequestHandler):
         range_header = self.headers.get("Range")
         with self.server.lock:
             self.server.requests.append((self.command, urlsplit(self.path).path, range_header))
+            self.server.request_headers.append((self.command, self.headers))
             failure = self.server.failures.pop(0) if self.server.failures else None
             if failure is None:
                 failure = self.server.statuses.get(urlsplit(self.path).path)
@@ -83,6 +97,10 @@ class _RangeHandler(BaseHTTPRequestHandler):
             self.send_response(HTTPStatus.NOT_FOUND)
             self.send_header("Content-Length", "0")
             self.end_headers()
+            return
+
+        if self.server.compress and _accepts_gzip(self.headers.get("Accept-Encoding")):
+            self._send_compressed(path, send_body)
             return
 
         size = os.path.getsize(path)
@@ -117,6 +135,21 @@ class _RangeHandler(BaseHTTPRequestHandler):
                 except (BrokenPipeError, ConnectionResetError):
                     pass  # client stopped reading, e.g. after the bytes it asked for
 
+    def _send_compressed(self, path: str, send_body: bool) -> None:
+        """Answer like mod_deflate: the whole file gzipped, whatever range was asked for."""
+        with open(path, "rb") as fh:
+            body = gzip.compress(fh.read())
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Encoding", "gzip")
+        self.send_header("Accept-Ranges", "bytes")
+        self.end_headers()
+        if send_body:
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
     def do_HEAD(self):  # pylint: disable=invalid-name
         self._handle(send_body=False)
 
@@ -134,6 +167,8 @@ class RangeHTTPServer(ThreadingHTTPServer):
         self.root = os.path.realpath(root)
         self.lock = threading.Lock()
         self.requests: List[Tuple[str, str, Optional[str]]] = []
+        # Method and headers of every request, in the same order
+        self.request_headers: List[Tuple[str, HTTPMessage]] = []
         # HTTP status codes returned, in order, instead of the next responses
         self.failures: List[int] = []
         # Request path -> Location of a 302 redirect sent instead of the file
@@ -145,6 +180,8 @@ class RangeHTTPServer(ThreadingHTTPServer):
         # Whether Range headers are honoured, and whether Accept-Ranges says so
         self.honour_ranges = True
         self.advertise_ranges = True
+        # Whether a request accepting gzip gets the whole file gzipped, ranges ignored
+        self.compress = False
 
     @property
     def base_url(self) -> str:
@@ -166,12 +203,14 @@ class RangeHTTPServer(ThreadingHTTPServer):
     def reset(self) -> None:
         with self.lock:
             self.requests.clear()
+            self.request_headers.clear()
             self.failures.clear()
             self.redirects.clear()
             self.statuses.clear()
             self.head_lengths.clear()
         self.honour_ranges = True
         self.advertise_ranges = True
+        self.compress = False
 
 
 @contextlib.contextmanager

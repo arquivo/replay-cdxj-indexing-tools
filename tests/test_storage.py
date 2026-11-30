@@ -673,6 +673,72 @@ class TestHttpClientOptions:
         options = storage._http_client_kwargs(config)
         assert options["timeout"] is timeout
 
+    def test_uncompressed_responses_are_requested(self):
+        pytest.importorskip("aiohttp")
+        options = storage._http_client_kwargs({})
+        assert options["headers"] == {"Accept-Encoding": "identity"}
+
+    def test_configured_headers_are_kept(self):
+        pytest.importorskip("aiohttp")
+        config = {"http": {"client_kwargs": {"headers": {"User-Agent": "indexer"}}}}
+        options = storage._http_client_kwargs(config)
+        assert options["headers"] == {"User-Agent": "indexer", "Accept-Encoding": "identity"}
+        assert config["http"]["client_kwargs"]["headers"] == {"User-Agent": "indexer"}
+
+    def test_configured_accept_encoding_wins(self):
+        pytest.importorskip("aiohttp")
+        config = {"http": {"client_kwargs": {"headers": {"accept-encoding": "gzip"}}}}
+        options = storage._http_client_kwargs(config)
+        assert options["headers"] == {"accept-encoding": "gzip"}
+
+
+@pytest.fixture(name="fsspec_http_config")
+def _fsspec_http_config(monkeypatch):
+    """Set the fsspec configuration for http, as FSSPEC_HTTP would."""
+    fsspec_config = pytest.importorskip("fsspec.config")
+
+    def configure(options):
+        monkeypatch.setitem(fsspec_config.conf, "http", options)
+        reset_filesystems()
+
+    yield configure
+    reset_filesystems()
+
+
+class TestCompressingServer:
+    """A server that gzips responses on the fly when the client accepts it."""
+
+    def test_reads_use_ranges_and_ask_for_uncompressed_responses(self, served):
+        server, data = served
+        server.compress = True
+        with storage.open_input(server.url("data.txt"), "rb") as fh:
+            fh.seek(1_500_001)
+            assert fh.read(20) == data[1_500_001:1_500_021]
+        methods = [method for method, _ in server.request_headers]
+        assert "HEAD" in methods and "GET" in methods
+        assert all(h["Accept-Encoding"] == "identity" for _, h in server.request_headers)
+        assert server.ranged_gets() and None not in server.ranged_gets()
+
+    def test_configured_request_headers_are_sent(self, served, fsspec_http_config):
+        server, _ = served
+        server.compress = True
+        fsspec_http_config({"headers": {"X-Index-Client": "test"}})
+        with storage.open_input(server.url("small.txt"), "rb") as fh:
+            assert fh.read() == b"first\nsecond\nthird"
+        for _, headers in server.request_headers:
+            assert headers["X-Index-Client"] == "test"
+            assert headers["Accept-Encoding"] == "identity"
+
+    def test_configured_accept_encoding_overrides_the_default(self, served, fsspec_http_config):
+        server, _ = served
+        server.compress = True
+        fsspec_http_config({"headers": {"Accept-Encoding": "gzip"}})
+        with storage.RemoteFile(server.url("data.txt")) as remote:
+            with pytest.raises(storage.RemoteReadError, match="range"):
+                remote.read_range(1_000_000, 1_000_100)
+        gets = [h["Accept-Encoding"] for method, h in server.request_headers if method == "GET"]
+        assert gets and set(gets) == {"gzip"}
+
 
 class TestOptionalDependencies:
     @pytest.mark.usefixtures("missing_extras")
