@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v1.6.1 (2026-11-30)
+
+### Bug Fixes
+
+- Request uncompressed responses when reading remote indexes
+  ([`f38557a`](https://github.com/arquivo/replay-cdxj-indexing-tools/commit/f38557a014d09b0654fd26af3c1ea9ffdcd2162b))
+
+
 ## v1.6.0 (2026-11-23)
 
 ### Features
