@@ -18,7 +18,9 @@ Only the schemes in REMOTE_SCHEMES are accepted. Remote locations must not carry
 credentials, a query string or a fragment: S3 credentials and endpoints come from
 the standard AWS mechanisms (environment, config profile) or fsspec configuration,
 so nothing secret ends up in command lines or log messages. HTTP redirects are
-followed only within the origin (scheme, host and port) of the requested URL.
+followed only within the origin (scheme, host and port) of the requested URL, and
+HTTP requests ask for uncompressed responses, whose byte offsets are those of the
+stored file.
 
 Environment:
     CDXJ_REMOTE_TIMEOUT  Seconds to wait for a connection or for data, for http://
@@ -225,10 +227,20 @@ def _redirect_guard(aiohttp: Any) -> Any:
 
 
 def _http_client_kwargs(fsspec_config: Dict[str, Any]) -> Dict[str, Any]:
-    """aiohttp session options: the fsspec configuration, plus the timeout and redirect guard."""
+    """
+    aiohttp session options: the fsspec configuration, plus the timeout, the redirect
+    guard and a request for uncompressed responses.
+    """
     import aiohttp  # pylint: disable=import-outside-toplevel  # optional dependency
 
     client_kwargs = dict(fsspec_config.get("http", {}).get("client_kwargs", {}))
+    # A server compressing on the fly (Apache mod_deflate, nginx gzip) cannot serve a
+    # byte range of the stored file, and answers with the whole file instead. These are
+    # session defaults, so headers from the fsspec configuration still override them.
+    headers = dict(client_kwargs.get("headers") or {})
+    if not any(name.lower() == "accept-encoding" for name in headers):
+        headers["Accept-Encoding"] = "identity"
+    client_kwargs["headers"] = headers
     timeout = _env_number("CDXJ_REMOTE_TIMEOUT", _DEFAULT_TIMEOUT, 1, _MAX_TIMEOUT)
     # No total limit: streaming a large file legitimately takes long
     client_kwargs.setdefault(

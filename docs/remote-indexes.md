@@ -205,6 +205,11 @@ The server must support byte-range requests: it must answer `HEAD` with
 this out of the box. The tools refuse to read from a server that ignores ranges,
 rather than downloading the whole file. An empty file needs no range support.
 
+The tools request uncompressed responses (`Accept-Encoding: identity`), so a
+server that compresses text files on the fly (Apache `mod_deflate`, nginx
+`gzip on`, many CDNs) still serves byte ranges of the stored file. An
+`Accept-Encoding` header set in the fsspec configuration replaces this default.
+
 ### Proxies
 
 HTTP(S) requests ignore the `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables
