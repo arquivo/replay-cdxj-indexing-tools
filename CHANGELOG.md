@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v1.7.0 (2026-12-09)
+
+### Features
+
+- Skip and report CDXJ lines without a valid URL key and timestamp
+  ([`8ad032c`](https://github.com/arquivo/replay-cdxj-indexing-tools/commit/8ad032c2f3110e695cbb0b90348d5d583c404942))
+
+
 ## v1.6.1 (2026-11-30)
 
 ### Bug Fixes
