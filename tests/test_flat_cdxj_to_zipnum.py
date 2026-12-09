@@ -106,6 +106,9 @@ Total: 22 tests across 4 test classes
    - test_corrupt_lines_do_not_produce_bogus_idx_key: Lines with NUL bytes or no key
      are skipped with a file:line warning instead of reaching the .idx or the shard
 
+   - test_lines_with_invalid_timestamp_are_skipped: Lines without a valid timestamp
+     are skipped with a warning and the rest of the input is still converted
+
    - test_unsorted_input_stops_conversion_and_removes_output: Input out of byte order
      raises with the input name and line numbers; no shard, .idx or temp file is left
 
@@ -999,6 +1002,40 @@ class TestCdxjToZipnum(unittest.TestCase):
         self.assertIn(f"{input_file}:1: skipping corrupt CDXJ line (5000 NUL bytes)", warnings)
         self.assertIn(f"{input_file}:4: skipping corrupt CDXJ line (no key before", warnings)
         self.assertIn("Skipped 2 corrupt CDXJ line(s)", warnings)
+
+    def test_lines_with_invalid_timestamp_are_skipped(self):
+        """
+        Test that lines without a valid timestamp are skipped with a warning, and the
+        rest of the input is still converted.
+
+        Such a line can sort before the line above it, so it must be dropped before
+        the sort check rather than stop the conversion.
+        """
+        input_file = os.path.join(self.input_dir, "test.cdxj")
+        test_lines = [
+            b'pt,a)/ 20200101000000 {"url": "http://a.pt/"}\n',
+            b'pt,b)/ 20200101000000 {"url": "http://b.pt/"}\n',
+        ]
+
+        with open(input_file, "wb") as f:
+            f.write(test_lines[0])
+            f.write(b'"status": "200"}\n')
+            f.write(b'pt,a)/x 2020-01-01 {"url": "http://a.pt/x"}\n')
+            f.write(test_lines[1])
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            cdxj_to_zipnum(self.output_dir, input_file, chunk_size=10)
+
+        base_name = os.path.basename(self.output_dir)
+        with gzip.open(os.path.join(self.output_dir, f"{base_name}.cdx.gz"), "rb") as f:
+            decompressed = f.read()
+
+        self.assertEqual(decompressed, b"".join(test_lines))
+        warnings = stderr.getvalue()
+        self.assertIn(f"{input_file}:2: skipping corrupt CDXJ line (invalid timestamp", warnings)
+        self.assertIn(f"{input_file}:3: skipping corrupt CDXJ line (invalid timestamp", warnings)
+        self.assertIn(f"  {input_file}: 2 corrupt line(s)", warnings)
 
     def test_unsorted_input_stops_conversion_and_removes_output(self):
         """

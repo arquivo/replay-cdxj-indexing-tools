@@ -197,8 +197,8 @@ class CdxjReader:
     """
     Parse CDXJ lines into (urlkey, timestamp, json_data) records.
 
-    Blank and corrupt lines are dropped by CdxjLineFilter; lines that cannot be
-    parsed (no timestamp, invalid JSON block) are dropped and counted here.
+    Blank and corrupt lines are dropped by CdxjLineFilter; lines whose JSON block
+    cannot be parsed are dropped and counted here.
     """
 
     def __init__(self, source: str, verbose: bool = False):

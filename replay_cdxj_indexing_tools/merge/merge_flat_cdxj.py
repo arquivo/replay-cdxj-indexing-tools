@@ -170,9 +170,11 @@ def iter_records(fh, source, line_filter):
     """
     Yield the lines of fh that line_filter accepts, checking that they are sorted.
 
-    Blank and corrupt lines (NUL bytes, no key before the JSON block) are skipped:
-    they sort before every real key, so letting one through would make it the first
-    line of the merged output (and the first key of any ZipNum index built from it).
+    Blank and corrupt lines (NUL bytes, or no valid ``<urlkey> <timestamp>`` at the
+    start, see cdxj_lines) are skipped, and the rest of the input is still read. They
+    can sort before every real key or out of place, so letting one through would put
+    a bogus line in the merged output (and a bogus key in any ZipNum index built from
+    it) or stop the merge as unsorted.
 
     Raises UnsortedInputError at the first line that sorts before the previous one:
     the k-way merge only yields sorted output from sorted inputs.

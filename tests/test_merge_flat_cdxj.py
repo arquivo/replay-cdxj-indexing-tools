@@ -77,6 +77,10 @@ Total: 41 tests across 3 test classes
    - test_merge_only_blank_lines: Inputs of only blank lines produce empty output
    - test_merge_skips_corrupt_lines_with_warning: Lines with NUL bytes or no key are
      dropped with a file:line warning on stderr (issue #111)
+   - test_merge_skips_lines_with_invalid_key_or_timestamp: Lines without a valid URL
+     key and timestamp are dropped, so the rest of a sorted file still merges
+   - test_merge_warns_up_to_ten_lines_per_input: The warning cap applies per input,
+     and the summary names every input with corrupt lines
 
    Special Content Handling:
    - test_merge_with_special_characters: Unicode, symbols, accented characters (àéíóú)
@@ -242,6 +246,18 @@ from replay_cdxj_indexing_tools.merge.merge_flat_cdxj import (
     main,
     merge_sorted_files,
 )
+
+TIMESTAMP = "20200101000000"
+
+
+def cdxj_line(key):
+    """A minimal CDXJ line for a URL key; blank keys stay blank lines"""
+    return f"{key} {TIMESTAMP} {{}}" if key.strip() else key
+
+
+def url_keys(text):
+    """The URL keys of the lines in text, in order"""
+    return [line.split(" ", 1)[0] for line in text.splitlines()]
 
 
 class TestGetAllFiles(unittest.TestCase):
@@ -469,59 +485,63 @@ class TestMergeSortedFiles(unittest.TestCase):
         file_path.write_text("\n".join(lines) + "\n" if lines else "", encoding="utf-8")
         return str(file_path)
 
+    def create_cdxj_file(self, filename, keys):
+        """Helper to create a CDXJ file with one line per URL key"""
+        return self.create_test_file(filename, [cdxj_line(key) for key in keys])
+
     def test_merge_two_simple_files(self):
         """Test merging two simple sorted files"""
-        file1 = self.create_test_file("file1.txt", ["apple", "cherry", "grape"])
-        file2 = self.create_test_file("file2.txt", ["banana", "date", "fig"])
+        file1 = self.create_cdxj_file("file1.txt", ["apple", "cherry", "grape"])
+        file2 = self.create_cdxj_file("file2.txt", ["banana", "date", "fig"])
         output = str(self.test_path / "output.txt")
 
         merge_sorted_files([file1, file2], output)
 
-        result = Path(output).read_text(encoding="utf-8").splitlines()
+        result = url_keys(Path(output).read_text(encoding="utf-8"))
         expected = ["apple", "banana", "cherry", "date", "fig", "grape"]
         self.assertEqual(result, expected)
 
     def test_merge_multiple_files(self):
         """Test merging more than two files"""
-        file1 = self.create_test_file("file1.txt", ["a", "d", "g"])
-        file2 = self.create_test_file("file2.txt", ["b", "e", "h"])
-        file3 = self.create_test_file("file3.txt", ["c", "f", "i"])
+        file1 = self.create_cdxj_file("file1.txt", ["a", "d", "g"])
+        file2 = self.create_cdxj_file("file2.txt", ["b", "e", "h"])
+        file3 = self.create_cdxj_file("file3.txt", ["c", "f", "i"])
         output = str(self.test_path / "output.txt")
 
         merge_sorted_files([file1, file2, file3], output)
 
-        result = Path(output).read_text(encoding="utf-8").splitlines()
+        result = url_keys(Path(output).read_text(encoding="utf-8"))
         expected = ["a", "b", "c", "d", "e", "f", "g", "h", "i"]
         self.assertEqual(result, expected)
 
     def test_merge_with_duplicate_values(self):
         """Test merging files that contain duplicate values"""
-        file1 = self.create_test_file("file1.txt", ["apple", "banana", "cherry"])
-        file2 = self.create_test_file("file2.txt", ["banana", "cherry", "date"])
+        file1 = self.create_cdxj_file("file1.txt", ["apple", "banana", "cherry"])
+        file2 = self.create_cdxj_file("file2.txt", ["banana", "cherry", "date"])
         output = str(self.test_path / "output.txt")
 
         merge_sorted_files([file1, file2], output)
 
-        result = Path(output).read_text(encoding="utf-8").splitlines()
+        result = url_keys(Path(output).read_text(encoding="utf-8"))
         expected = ["apple", "banana", "banana", "cherry", "cherry", "date"]
         self.assertEqual(result, expected)
 
     def test_merge_empty_file(self):
         """Test merging when one file is empty"""
-        file1 = self.create_test_file("file1.txt", ["apple", "banana", "cherry"])
-        file2 = self.create_test_file("file2.txt", [])
+        file1 = self.create_cdxj_file("file1.txt", ["apple", "banana", "cherry"])
+        file2 = self.create_cdxj_file("file2.txt", [])
         output = str(self.test_path / "output.txt")
 
         merge_sorted_files([file1, file2], output)
 
-        result = Path(output).read_text(encoding="utf-8").splitlines()
+        result = url_keys(Path(output).read_text(encoding="utf-8"))
         expected = ["apple", "banana", "cherry"]
         self.assertEqual(result, expected)
 
     def test_merge_all_empty_files(self):
         """Test merging when all files are empty"""
-        file1 = self.create_test_file("file1.txt", [])
-        file2 = self.create_test_file("file2.txt", [])
+        file1 = self.create_cdxj_file("file1.txt", [])
+        file2 = self.create_cdxj_file("file2.txt", [])
         output = str(self.test_path / "output.txt")
 
         merge_sorted_files([file1, file2], output)
@@ -531,49 +551,49 @@ class TestMergeSortedFiles(unittest.TestCase):
 
     def test_merge_single_file(self):
         """Test merging a single file (edge case)"""
-        file1 = self.create_test_file("file1.txt", ["alpha", "beta", "gamma"])
+        file1 = self.create_cdxj_file("file1.txt", ["alpha", "beta", "gamma"])
         output = str(self.test_path / "output.txt")
 
         merge_sorted_files([file1], output)
 
-        result = Path(output).read_text(encoding="utf-8").splitlines()
+        result = url_keys(Path(output).read_text(encoding="utf-8"))
         expected = ["alpha", "beta", "gamma"]
         self.assertEqual(result, expected)
 
     def test_merge_files_different_lengths(self):
         """Test merging files with significantly different lengths"""
-        file1 = self.create_test_file("file1.txt", ["a"])
-        file2 = self.create_test_file("file2.txt", ["b", "c", "d", "e", "f"])
+        file1 = self.create_cdxj_file("file1.txt", ["a"])
+        file2 = self.create_cdxj_file("file2.txt", ["b", "c", "d", "e", "f"])
         output = str(self.test_path / "output.txt")
 
         merge_sorted_files([file1, file2], output)
 
-        result = Path(output).read_text(encoding="utf-8").splitlines()
+        result = url_keys(Path(output).read_text(encoding="utf-8"))
         expected = ["a", "b", "c", "d", "e", "f"]
         self.assertEqual(result, expected)
 
     def test_merge_with_special_characters(self):
         """Test merging files with special characters"""
-        file1 = self.create_test_file("file1.txt", ["!test", "alpha", "~end"])
-        file2 = self.create_test_file("file2.txt", ["#comment", "beta", "zulu"])
+        file1 = self.create_cdxj_file("file1.txt", ["!test", "alpha", "~end"])
+        file2 = self.create_cdxj_file("file2.txt", ["#comment", "beta", "zulu"])
         output = str(self.test_path / "output.txt")
 
         merge_sorted_files([file1, file2], output)
 
-        result = Path(output).read_text(encoding="utf-8").splitlines()
+        result = url_keys(Path(output).read_text(encoding="utf-8"))
         # Lexicographic ordering: ! < # < alpha < beta < zulu < ~end
         expected = ["!test", "#comment", "alpha", "beta", "zulu", "~end"]
         self.assertEqual(result, expected)
 
     def test_merge_with_numeric_strings(self):
         """Test merging files with numeric strings (lexicographic sort)"""
-        file1 = self.create_test_file("file1.txt", ["1", "10", "100"])
-        file2 = self.create_test_file("file2.txt", ["2", "20", "200"])
+        file1 = self.create_cdxj_file("file1.txt", ["1", "10", "100"])
+        file2 = self.create_cdxj_file("file2.txt", ["2", "20", "200"])
         output = str(self.test_path / "output.txt")
 
         merge_sorted_files([file1, file2], output)
 
-        result = Path(output).read_text(encoding="utf-8").splitlines()
+        result = url_keys(Path(output).read_text(encoding="utf-8"))
         # Lexicographic ordering: "1" < "10" < "100" < "2" < "20" < "200"
         expected = ["1", "10", "100", "2", "20", "200"]
         self.assertEqual(result, expected)
@@ -756,32 +776,34 @@ class TestMergeSortedFiles(unittest.TestCase):
 
     def test_merge_preserves_line_endings(self):
         """Test that merge preserves line content exactly"""
-        file1 = self.create_test_file("file1.txt", ["line1", "line2  ", "line3\t"])
-        file2 = self.create_test_file("file2.txt", ["line0", "line2", "line4"])
+        file1 = self.create_test_file(
+            "file1.txt", [cdxj_line("line1"), cdxj_line("line2") + "  ", cdxj_line("line3") + "\t"]
+        )
+        file2 = self.create_cdxj_file("file2.txt", ["line0", "line2", "line4"])
         output = str(self.test_path / "output.txt")
 
         merge_sorted_files([file1, file2], output)
 
         result = Path(output).read_text(encoding="utf-8")
         # Check that whitespace is preserved
-        self.assertIn("line2  ", result)
-        self.assertIn("line3\t", result)
+        self.assertIn(cdxj_line("line2") + "  \n", result)
+        self.assertIn(cdxj_line("line3") + "\t\n", result)
 
     def test_merge_skips_blank_lines(self):
         """Test that blank and whitespace-only lines are not written to the output"""
-        file1 = self.create_test_file("file1.txt", ["", "apple", "   ", "cherry", "\t"])
-        file2 = self.create_test_file("file2.txt", ["banana", "", ""])
+        file1 = self.create_cdxj_file("file1.txt", ["", "apple", "   ", "cherry", "\t"])
+        file2 = self.create_cdxj_file("file2.txt", ["banana", "", ""])
         output = str(self.test_path / "output.txt")
 
         merge_sorted_files([file1, file2], output)
 
         result = Path(output).read_text(encoding="utf-8")
-        self.assertEqual(result, "apple\nbanana\ncherry\n")
+        self.assertEqual(url_keys(result), ["apple", "banana", "cherry"])
 
     def test_merge_only_blank_lines(self):
         """Test that inputs containing only blank lines produce empty output"""
         file1 = self.create_test_file("file1.txt", ["", "  "])
-        file2 = self.create_test_file("file2.txt", [""])
+        file2 = self.create_cdxj_file("file2.txt", [""])
         output = str(self.test_path / "output.txt")
 
         merge_sorted_files([file1, file2], output)
@@ -791,8 +813,12 @@ class TestMergeSortedFiles(unittest.TestCase):
     def test_merge_skips_corrupt_lines_with_warning(self):
         """Test that NUL-filled and keyless lines are skipped and reported (issue #111)"""
         nul_line = "\x00" * 1000 + '{"url": "http://a.pt/x"}'
-        file1 = self.create_test_file("file1.txt", [nul_line, "pt,a)/ 1 {}", "pt,c)/ 1 {}"])
-        file2 = self.create_test_file("file2.txt", ["pt,b)/ 1 {}", '{"url": "http://b.pt/"}'])
+        file1 = self.create_test_file(
+            "file1.txt", [nul_line, "pt,a)/ 20200101000000 {}", "pt,c)/ 20200101000000 {}"]
+        )
+        file2 = self.create_test_file(
+            "file2.txt", ["pt,b)/ 20200101000000 {}", '{"url": "http://b.pt/"}']
+        )
         output = str(self.test_path / "output.txt")
 
         stderr = StringIO()
@@ -800,19 +826,78 @@ class TestMergeSortedFiles(unittest.TestCase):
             merge_sorted_files([file1, file2], output)
 
         result = Path(output).read_text(encoding="utf-8")
-        self.assertEqual(result, "pt,a)/ 1 {}\npt,b)/ 1 {}\npt,c)/ 1 {}\n")
+        self.assertEqual(
+            result, "pt,a)/ 20200101000000 {}\npt,b)/ 20200101000000 {}\npt,c)/ 20200101000000 {}\n"
+        )
         warnings = stderr.getvalue()
         self.assertIn(f"{file1}:1: skipping corrupt CDXJ line (1000 NUL bytes)", warnings)
         self.assertIn(f"{file2}:2: skipping corrupt CDXJ line (no key before", warnings)
-        self.assertIn("Skipped 2 corrupt CDXJ line(s)", warnings)
+        self.assertIn("Skipped 2 corrupt CDXJ line(s) in 2 input(s)", warnings)
+        self.assertIn(f"  {file1}: 1 corrupt line(s)", warnings)
+        self.assertIn(f"  {file2}: 1 corrupt line(s)", warnings)
+
+    def test_merge_skips_lines_with_invalid_key_or_timestamp(self):
+        """Lines without a valid URL key and timestamp are skipped, so a sorted file
+        holding them still merges instead of stopping as unsorted"""
+        file1 = self.create_test_file(
+            "file1.cdxj",
+            [
+                "pt,a)/ 20200101000000 {}",
+                '"status": "200"}',  # tail of a broken line: sorts before "pt,a)/"
+                "pt,b)/ 2020-01-01 {}",
+                "pt,c)/",
+                "pt,d)/ 20200101000000 {}",
+            ],
+        )
+        output = str(self.test_path / "output.cdxj")
+
+        stderr = StringIO()
+        with contextlib.redirect_stderr(stderr):
+            merge_sorted_files([file1], output)
+
+        self.assertEqual(url_keys(Path(output).read_text(encoding="utf-8")), ["pt,a)/", "pt,d)/"])
+        warnings = stderr.getvalue()
+        self.assertIn(f"{file1}:2: skipping corrupt CDXJ line (invalid timestamp", warnings)
+        self.assertIn(
+            f"{file1}:3: skipping corrupt CDXJ line (invalid timestamp '2020-01-01')", warnings
+        )
+        self.assertIn(f"{file1}:4: skipping corrupt CDXJ line (no timestamp)", warnings)
+        self.assertIn(f"  {file1}: 3 corrupt line(s)", warnings)
+
+    def test_merge_warns_up_to_ten_lines_per_input(self):
+        """Each input gets its own warnings, so a file with many bad lines does not
+        hide the bad lines of the next one"""
+        file1 = self.create_test_file("file1.cdxj", ["pt,a)/ 1 {}"] * 15)
+        file2 = self.create_test_file("file2.cdxj", ["pt,b)/ 1 {}"] * 2)
+        output = str(self.test_path / "output.cdxj")
+
+        stderr = StringIO()
+        with contextlib.redirect_stderr(stderr):
+            merge_sorted_files([file1, file2], output)
+
+        self.assertEqual(Path(output).read_text(encoding="utf-8"), "")
+        warnings = stderr.getvalue()
+        self.assertEqual(warnings.count(f"[WARNING] {file1}:"), 10)
+        self.assertEqual(warnings.count(f"[WARNING] {file2}:"), 2)
+        self.assertIn("Skipped 17 corrupt CDXJ line(s) (5 not shown) in 2 input(s)", warnings)
+        self.assertIn(f"  {file1}: 15 corrupt line(s)", warnings)
+        self.assertIn(f"  {file2}: 2 corrupt line(s)", warnings)
 
     def test_merge_stops_on_unsorted_input(self):
         """An input out of byte order stops the merge, names the file and lines,
         and removes the partial output"""
-        file1 = self.create_test_file("file1.cdxj", ["pt,a)/ 1 {}", "pt,d)/ 1 {}"])
+        file1 = self.create_test_file(
+            "file1.cdxj", ["pt,a)/ 20200101000000 {}", "pt,d)/ 20200101000000 {}"]
+        )
         # Blank line 2 still counts, so the lines reported are the file's own numbers
         file2 = self.create_test_file(
-            "file2.cdxj", ["pt,b)/ 1 {}", "", "pt,e)/ 1 {}", "pt,c)/ 1 {}"]
+            "file2.cdxj",
+            [
+                "pt,b)/ 20200101000000 {}",
+                "",
+                "pt,e)/ 20200101000000 {}",
+                "pt,c)/ 20200101000000 {}",
+            ],
         )
         output = str(self.test_path / "output.cdxj")
 
@@ -825,18 +910,23 @@ class TestMergeSortedFiles(unittest.TestCase):
 
     def test_merge_to_stdout_stops_on_unsorted_input(self):
         """Writing to stdout, the merge stops at the unsorted line; lines before it stay"""
-        file1 = self.create_test_file("file1.cdxj", ["pt,a)/ 1 {}", "pt,c)/ 1 {}", "pt,b)/ 1 {}"])
+        file1 = self.create_test_file(
+            "file1.cdxj",
+            ["pt,a)/ 20200101000000 {}", "pt,c)/ 20200101000000 {}", "pt,b)/ 20200101000000 {}"],
+        )
 
         stdout = StringIO()
         with contextlib.redirect_stdout(stdout), self.assertRaises(UnsortedInputError):
             merge_sorted_files([file1], "-")
 
-        self.assertEqual(stdout.getvalue(), "pt,a)/ 1 {}\npt,c)/ 1 {}\n")
+        self.assertEqual(stdout.getvalue(), "pt,a)/ 20200101000000 {}\npt,c)/ 20200101000000 {}\n")
 
     @unittest.skipUnless(hasattr(os, "symlink"), "needs symlinks")
     def test_merge_leaves_non_regular_output_in_place(self):
         """A symlink given as the output is not deleted when the merge stops"""
-        file1 = self.create_test_file("file1.cdxj", ["pt,b)/ 1 {}", "pt,a)/ 1 {}"])
+        file1 = self.create_test_file(
+            "file1.cdxj", ["pt,b)/ 20200101000000 {}", "pt,a)/ 20200101000000 {}"]
+        )
         target = self.test_path / "target.cdxj"
         link = self.test_path / "link.cdxj"
         os.symlink(target, link)
@@ -850,7 +940,9 @@ class TestMergeSortedFiles(unittest.TestCase):
 
     def test_merge_rejects_locale_sorted_input(self):
         """A file sorted under a non-C locale (lowercase before uppercase) is rejected"""
-        file1 = self.create_test_file("file1.cdxj", ["pt,a)/a 1 {}", "pt,a)/B 1 {}"])
+        file1 = self.create_test_file(
+            "file1.cdxj", ["pt,a)/a 20200101000000 {}", "pt,a)/B 20200101000000 {}"]
+        )
         output = str(self.test_path / "output.cdxj")
 
         with self.assertRaises(UnsortedInputError):
@@ -858,7 +950,9 @@ class TestMergeSortedFiles(unittest.TestCase):
 
     def test_main_exits_with_error_on_unsorted_input(self):
         """The CLI prints why the merge stopped, with file and line numbers, and exits 1"""
-        file1 = self.create_test_file("file1.cdxj", ["pt,b)/ 1 {}", "pt,a)/ 1 {}"])
+        file1 = self.create_test_file(
+            "file1.cdxj", ["pt,b)/ 20200101000000 {}", "pt,a)/ 20200101000000 {}"]
+        )
         output = str(self.test_path / "output.cdxj")
 
         stderr = StringIO()
@@ -876,8 +970,8 @@ class TestMergeSortedFiles(unittest.TestCase):
 
     def test_merge_to_stdout(self):
         """Test merging to stdout (output_file = '-')"""
-        file1 = self.create_test_file("file1.txt", ["apple", "cherry"])
-        file2 = self.create_test_file("file2.txt", ["banana", "date"])
+        file1 = self.create_cdxj_file("file1.txt", ["apple", "cherry"])
+        file2 = self.create_cdxj_file("file2.txt", ["banana", "date"])
 
         # Capture stdout
         old_stdout = sys.stdout
@@ -889,7 +983,7 @@ class TestMergeSortedFiles(unittest.TestCase):
         finally:
             sys.stdout = old_stdout
 
-        result = output.splitlines()
+        result = url_keys(output)
         expected = ["apple", "banana", "cherry", "date"]
         self.assertEqual(result, expected)
 
@@ -901,7 +995,7 @@ class TestMergeSortedFiles(unittest.TestCase):
         for i in range(num_files):
             # Create files with interleaved values
             lines = [f"item_{j:03d}_{i:02d}" for j in range(i, 100, num_files)]
-            files.append(self.create_test_file(f"file{i}.txt", lines))
+            files.append(self.create_cdxj_file(f"file{i}.txt", lines))
 
         output = str(self.test_path / "output.txt")
         merge_sorted_files(files, output)
@@ -915,14 +1009,14 @@ class TestMergeSortedFiles(unittest.TestCase):
 
     def test_merge_with_custom_buffer_size(self):
         """Test merge with custom buffer size"""
-        file1 = self.create_test_file("file1.txt", ["apple", "cherry"])
-        file2 = self.create_test_file("file2.txt", ["banana", "date"])
+        file1 = self.create_cdxj_file("file1.txt", ["apple", "cherry"])
+        file2 = self.create_cdxj_file("file2.txt", ["banana", "date"])
         output = str(self.test_path / "output.txt")
 
         # Use small buffer size
         merge_sorted_files([file1, file2], output, buffer_size=64)
 
-        result = Path(output).read_text(encoding="utf-8").splitlines()
+        result = url_keys(Path(output).read_text(encoding="utf-8"))
         expected = ["apple", "banana", "cherry", "date"]
         self.assertEqual(result, expected)
 
@@ -931,21 +1025,21 @@ class TestMergeSortedFiles(unittest.TestCase):
         long_line1 = "a" * 10000
         long_line2 = "b" * 10000
 
-        file1 = self.create_test_file("file1.txt", [long_line1, "z" * 100])
-        file2 = self.create_test_file("file2.txt", [long_line2, "y" * 100])
+        file1 = self.create_cdxj_file("file1.txt", [long_line1, "z" * 100])
+        file2 = self.create_cdxj_file("file2.txt", [long_line2, "y" * 100])
         output = str(self.test_path / "output.txt")
 
         merge_sorted_files([file1, file2], output)
 
-        result = Path(output).read_text(encoding="utf-8").splitlines()
+        result = url_keys(Path(output).read_text(encoding="utf-8"))
         self.assertEqual(len(result), 4)
         self.assertEqual(len(result[0]), 10000)
         self.assertEqual(len(result[1]), 10000)
 
     def test_merge_with_verbose_output(self):
         """Test that verbose mode outputs progress to stderr"""
-        file1 = self.create_test_file("file1.txt", ["apple", "cherry"])
-        file2 = self.create_test_file("file2.txt", ["banana", "date"])
+        file1 = self.create_cdxj_file("file1.txt", ["apple", "cherry"])
+        file2 = self.create_cdxj_file("file2.txt", ["banana", "date"])
         output = str(self.test_path / "output.txt")
 
         # Capture stderr
@@ -959,7 +1053,7 @@ class TestMergeSortedFiles(unittest.TestCase):
             sys.stderr = old_stderr
 
         # Verify file was created correctly
-        result = Path(output).read_text(encoding="utf-8").splitlines()
+        result = url_keys(Path(output).read_text(encoding="utf-8"))
         self.assertEqual(result, ["apple", "banana", "cherry", "date"])
 
         # Verify stderr contains progress messages
@@ -971,8 +1065,8 @@ class TestMergeSortedFiles(unittest.TestCase):
 
     def test_merge_verbose_no_output_to_stdout(self):
         """Test that verbose mode doesn't pollute stdout"""
-        file1 = self.create_test_file("file1.txt", ["apple"])
-        file2 = self.create_test_file("file2.txt", ["banana"])
+        file1 = self.create_cdxj_file("file1.txt", ["apple"])
+        file2 = self.create_cdxj_file("file2.txt", ["banana"])
 
         # Capture both stdout and stderr
         old_stdout = sys.stdout
@@ -989,7 +1083,7 @@ class TestMergeSortedFiles(unittest.TestCase):
             sys.stderr = old_stderr
 
         # Stdout should only contain the merged data
-        self.assertEqual(stdout_output, "apple\nbanana\n")
+        self.assertEqual(url_keys(stdout_output), ["apple", "banana"])
 
         # Stderr should contain progress messages
         self.assertIn("[MERGE]", stderr_output)
@@ -997,8 +1091,8 @@ class TestMergeSortedFiles(unittest.TestCase):
 
     def test_merge_quiet_mode(self):
         """Test that non-verbose mode (default) produces no stderr output"""
-        file1 = self.create_test_file("file1.txt", ["apple"])
-        file2 = self.create_test_file("file2.txt", ["banana"])
+        file1 = self.create_cdxj_file("file1.txt", ["apple"])
+        file2 = self.create_cdxj_file("file2.txt", ["banana"])
         output = str(self.test_path / "output.txt")
 
         # Capture stderr
@@ -1033,16 +1127,22 @@ class TestIntegration(unittest.TestCase):
         input_dir = self.test_path / "input"
         input_dir.mkdir()
 
-        (input_dir / "file1.txt").write_text("apple\ncherry\n", encoding="utf-8")
-        (input_dir / "file2.txt").write_text("banana\ndate\n", encoding="utf-8")
-        (input_dir / "file3.txt").write_text("elderberry\nfig\n", encoding="utf-8")
+        (input_dir / "file1.txt").write_text(
+            cdxj_line("apple") + "\n" + cdxj_line("cherry") + "\n", encoding="utf-8"
+        )
+        (input_dir / "file2.txt").write_text(
+            cdxj_line("banana") + "\n" + cdxj_line("date") + "\n", encoding="utf-8"
+        )
+        (input_dir / "file3.txt").write_text(
+            cdxj_line("elderberry") + "\n" + cdxj_line("fig") + "\n", encoding="utf-8"
+        )
 
         files = list(get_all_files([str(input_dir)]))
         output = str(self.test_path / "merged.txt")
 
         merge_sorted_files(files, output)
 
-        result = Path(output).read_text(encoding="utf-8").splitlines()
+        result = url_keys(Path(output).read_text(encoding="utf-8"))
         expected = ["apple", "banana", "cherry", "date", "elderberry", "fig"]
         self.assertEqual(result, expected)
 
@@ -1054,15 +1154,19 @@ class TestIntegration(unittest.TestCase):
         dir1.mkdir()
         dir2.mkdir()
 
-        (dir1 / "file1.txt").write_text("a\nc\n", encoding="utf-8")
-        (dir2 / "file2.txt").write_text("b\nd\n", encoding="utf-8")
+        (dir1 / "file1.txt").write_text(
+            cdxj_line("a") + "\n" + cdxj_line("c") + "\n", encoding="utf-8"
+        )
+        (dir2 / "file2.txt").write_text(
+            cdxj_line("b") + "\n" + cdxj_line("d") + "\n", encoding="utf-8"
+        )
 
         files = list(get_all_files([str(dir1)]))
         output = str(self.test_path / "merged.txt")
 
         merge_sorted_files(files, output)
 
-        result = Path(output).read_text(encoding="utf-8").splitlines()
+        result = url_keys(Path(output).read_text(encoding="utf-8"))
         expected = ["a", "b", "c", "d"]
         self.assertEqual(result, expected)
 
@@ -1072,10 +1176,19 @@ class TestIntegration(unittest.TestCase):
         input_dir = self.test_path / "indexes"
         input_dir.mkdir()
 
-        (input_dir / "collection1.cdxj").write_text("apple\ncherry\n", encoding="utf-8")
-        (input_dir / "collection2.cdxj").write_text("banana\ndate\n", encoding="utf-8")
-        (input_dir / "collection3-open.cdxj").write_text("should\nbe\nexcluded\n", encoding="utf-8")
-        (input_dir / "temp-file.tmp").write_text("also\nexcluded\n", encoding="utf-8")
+        (input_dir / "collection1.cdxj").write_text(
+            cdxj_line("apple") + "\n" + cdxj_line("cherry") + "\n", encoding="utf-8"
+        )
+        (input_dir / "collection2.cdxj").write_text(
+            cdxj_line("banana") + "\n" + cdxj_line("date") + "\n", encoding="utf-8"
+        )
+        (input_dir / "collection3-open.cdxj").write_text(
+            cdxj_line("should") + "\n" + cdxj_line("be") + "\n" + cdxj_line("excluded") + "\n",
+            encoding="utf-8",
+        )
+        (input_dir / "temp-file.tmp").write_text(
+            cdxj_line("also") + "\n" + cdxj_line("excluded") + "\n", encoding="utf-8"
+        )
 
         # Get files with exclusions
         files = list(get_all_files([str(input_dir)], exclude_patterns=["*-open.cdxj", "*.tmp"]))
@@ -1083,7 +1196,7 @@ class TestIntegration(unittest.TestCase):
 
         merge_sorted_files(files, output)
 
-        result = Path(output).read_text(encoding="utf-8").splitlines()
+        result = url_keys(Path(output).read_text(encoding="utf-8"))
         expected = ["apple", "banana", "cherry", "date"]
         self.assertEqual(result, expected)
 

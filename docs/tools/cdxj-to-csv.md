@@ -155,8 +155,8 @@ The delimiter, text delimiter and escape character must each be a single charact
 ## Error Handling
 
 - **Blank lines** - Skipped silently
-- **Corrupt lines** (NUL bytes, no key before the JSON block) - Skipped with a warning naming the input and line number
-- **Unparseable lines** (no timestamp, invalid JSON block) - Skipped and counted in a summary warning; `--verbose` names each one
+- **Corrupt lines** (NUL bytes, or no valid `<urlkey> <timestamp>` at the start of the line) - Skipped with a warning naming the input and line number
+- **Unparseable lines** (invalid JSON block) - Skipped and counted in a summary warning; `--verbose` names each one
 - **Invalid options** - Error message and exit with code 1 (or 2 for argument syntax errors)
 - **File not found** - Error message and exit with code 1
 - **Closed output pipe** (e.g. `| head`) - Stops without a traceback
