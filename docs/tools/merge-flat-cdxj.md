@@ -159,14 +159,36 @@ pt,sapo,www)/ 20230615120000 {...}
 Blank and whitespace-only lines in the input files are skipped. An empty line sorts
 before every real key, so it would otherwise become the first line of the merged output.
 
-Corrupt lines are skipped too, with a warning on stderr naming the file and line number:
-lines containing NUL bytes (for example a zero-filled region left by an unclean write) and
-lines with no key before the JSON block. A summary with the total count is printed at the
-end. The records in a damaged region are lost, so regenerate that source CDXJ.
+Corrupt lines are skipped too, with a warning on stderr naming the file and line number,
+and the rest of the file is still merged. A line is corrupt when:
+
+- it contains NUL bytes (for example a zero-filled region left by an unclean write);
+- it has no key before the JSON block;
+- its URL key is empty or holds a control character such as a tab;
+- the key is not followed by one space and a timestamp of 4 to 14 digits (`YYYY` up to
+  `YYYYMMDDhhmmss`), itself followed by a space or the end of the line.
+
+The JSON block is not checked. Because corrupt lines are dropped before the sort-order
+check, a sorted file holding a few broken lines (for example the tail of a line split in
+two) is still merged instead of stopping the merge as unsorted.
+
+Up to 10 warnings are printed for each input file. The summary at the end gives the total
+and lists every file with corrupt lines and how many it had. Those lines are missing from
+the output, so reindex the files listed.
 
 ```
 [WARNING] /data/RAQ2017.cdxj:1234: skipping corrupt CDXJ line (807444 NUL bytes): '{"url": ...'
-[WARNING] Skipped 1 corrupt CDXJ line(s). The source CDXJ should be regenerated.
+[WARNING] /data/AWP5.cdxj:88: skipping corrupt CDXJ line (invalid timestamp '"200"}'): '"status": "200"}'
+[WARNING] Skipped 2 corrupt CDXJ line(s) in 2 input(s). These CDXJ files should be reindexed:
+[WARNING]   /data/RAQ2017.cdxj: 1 corrupt line(s)
+[WARNING]   /data/AWP5.cdxj: 1 corrupt line(s)
+```
+
+To list only the files to reindex, keep the indented summary lines:
+
+```bash
+merge-flat-cdxj merged.cdxj /data/indexes/ 2> merge.log
+grep '^\[WARNING\]   ' merge.log
 ```
 
 ### Performance

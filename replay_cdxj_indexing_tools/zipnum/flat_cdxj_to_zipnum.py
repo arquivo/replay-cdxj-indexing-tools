@@ -229,9 +229,9 @@ def stream_chunks_from_input(input_path: str, chunk_size: int) -> Iterable[Tuple
     """
     Generator that yields (chunk_index, list_of_line_bytes) by reading a single input.
     Supports input_path == '-' for stdin, or a filename (plain or .gz).
-    Blank lines are skipped, and corrupt lines (NUL bytes, no key before the JSON
-    block) are skipped with a warning on stderr, so they never end up in a shard
-    or become a bogus index key.
+    Blank lines are skipped, and corrupt lines (NUL bytes, or no valid
+    ``<urlkey> <timestamp>`` at the start) are skipped with a warning on stderr, so
+    they never end up in a shard or become a bogus index key.
     Raises UnsortedInputError at the first line that sorts before the previous one,
     since pywb's binary search over the shards only finds records in sorted input.
     """

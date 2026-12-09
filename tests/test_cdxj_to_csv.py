@@ -198,12 +198,12 @@ class TestCdxjToCsv(TempFilesMixin, unittest.TestCase):
         )
 
     def test_single_quote_text_delimiter(self):
-        content = 'a 1 {"v": "it\'s, here"}\n'
+        content = 'a 2001 {"v": "it\'s, here"}\n'
         out, _, _ = self.convert(content, quotechar="'", columns=["v"])
         self.assertEqual(out, "v\n'it''s, here'\n")
 
     def test_pipe_text_delimiter(self):
-        content = 'a 1 {"v": "x,y|z"}\n'
+        content = 'a 2001 {"v": "x,y|z"}\n'
         out, _, _ = self.convert(content, quotechar="|", columns=["v"], header=False)
         self.assertEqual(out, "|x,y||z|\n")
 
@@ -216,19 +216,19 @@ class TestCdxjToCsv(TempFilesMixin, unittest.TestCase):
         self.assertEqual(out.splitlines()[1], '1234,"200"')
 
     def test_quoting_none_escapes_with_backslash_by_default(self):
-        content = 'a,b 1 {"v": "x|y"}\n'
+        content = 'a,b 2001 {"v": "x|y"}\n'
         out, _, _ = self.convert(content, delimiter="|", quoting="none", header=False)
-        self.assertEqual(out, "a,b|1|x\\|y\n")
+        self.assertEqual(out, "a,b|2001|x\\|y\n")
 
     def test_quoting_none_custom_escapechar(self):
-        content = 'a 1 {"v": "x,y"}\n'
+        content = 'a 2001 {"v": "x,y"}\n'
         out, _, _ = self.convert(
             content, quoting="none", escapechar="^", columns=["v"], header=False
         )
         self.assertEqual(out, "x^,y\n")
 
     def test_newline_in_value_is_quoted(self):
-        content = 'a 1 {"v": "line1\\nline2"}\n'
+        content = 'a 2001 {"v": "line1\\nline2"}\n'
         out, _, _ = self.convert(content, columns=["v"], header=False)
         self.assertEqual(out, '"line1\nline2"\n')
 
@@ -262,7 +262,7 @@ class TestCdxjToCsv(TempFilesMixin, unittest.TestCase):
         self.assertEqual({len(row) for row in csv.reader(StringIO(out))}, {10})
 
     def test_late_key_warning_lists_a_bounded_number_of_keys(self):
-        content = "a 1 {}\n" + "".join(f'b{i} 1 {{"k{i:02d}": 1}}\n' for i in range(30))
+        content = "a 2001 {}\n" + "".join(f'b{i} 2001 {{"k{i:02d}": 1}}\n' for i in range(30))
         _, err, _ = self.convert(content, sample_lines=1)
         self.assertIn("30 record(s)", err)
         self.assertIn("k09", err)
@@ -280,31 +280,31 @@ class TestCdxjToCsv(TempFilesMixin, unittest.TestCase):
         self.assertEqual(result, (0, 0))
 
     def test_line_without_json_block(self):
-        out, _, result = self.convert("a 1\n", columns=["urlkey", "timestamp", "status"])
+        out, _, result = self.convert("a 2001\n", columns=["urlkey", "timestamp", "status"])
         self.assertEqual(result, (1, 1))
-        self.assertEqual(out.splitlines()[1], "a,1,")
+        self.assertEqual(out.splitlines()[1], "a,2001,")
 
     def test_bad_lines_are_skipped_and_reported(self):
         content = (
-            'a 1 {"v": 1}\n'
+            'a 2001 {"v": 1}\n'
             "\n"
             "   \n"
             '{"orphan": 1}\n'
-            "b 2 {broken\n"
-            "c 3 [1, 2]\n"
+            "b 2002 {broken\n"
+            "c 2003 [1, 2]\n"
             "nospace\n"
             "d\x00 4 {}\n"
-            'e 5 {"v": 2}\n'
+            'e 2005 {"v": 2}\n'
         )
         out, err, result = self.convert(content, columns=["urlkey", "v"])
         self.assertEqual(out, "urlkey,v\na,1\ne,2\n")
         self.assertEqual(result, (7, 2))
-        self.assertIn("Skipped 2 corrupt CDXJ line(s)", err)
-        self.assertIn("Skipped 3 CDXJ line(s) that could not be parsed", err)
+        self.assertIn("Skipped 3 corrupt CDXJ line(s)", err)
+        self.assertIn("Skipped 2 CDXJ line(s) that could not be parsed", err)
         self.assertIn("Use --verbose", err)
 
     def test_verbose_prints_line_errors_and_stats(self):
-        content = 'a 1 {"v": 1}\nb 2 {broken\n'
+        content = 'a 2001 {"v": 1}\nb 2002 {broken\n'
         _, err, _ = self.convert(content, verbose=True)
         self.assertIn("input.cdxj:2: Invalid JSON", err)
         self.assertIn("Processed: 2 | Written: 1 | Errors: 1", err)

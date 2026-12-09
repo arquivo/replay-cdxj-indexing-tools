@@ -2,9 +2,10 @@
 """
 Tests for replay_cdxj_indexing_tools.cdxj_lines - shared CDXJ input line filtering.
 
-Covers corrupt-line detection (NUL bytes, missing key before the JSON block) on both
-str and bytes lines, silent skipping of blank lines, stderr warnings naming the input
-and line number, the per-run warning cap, and the final summary (issue #111).
+Covers corrupt-line detection (NUL bytes, missing key before the JSON block, invalid
+URL key or timestamp) on both str and bytes lines, silent skipping of blank lines,
+stderr warnings naming the input and line number, the per-input warning cap, and the
+final summary listing the inputs with corrupt lines (issue #111).
 Also covers SortOrderChecker, which stops at the first line out of byte order.
 """
 
@@ -48,6 +49,42 @@ class TestCorruptReason(unittest.TestCase):
         self.assertEqual(corrupt_reason(JSON_ONLY), "no key before the JSON block")
         self.assertEqual(corrupt_reason(b'  {"a": 1}\n'), "no key before the JSON block")
 
+    def assert_reason(self, line, reason):
+        """corrupt_reason gives the same answer for the str and UTF-8 bytes line"""
+        self.assertEqual(corrupt_reason(line), reason, line)
+        self.assertEqual(corrupt_reason(line.encode("utf-8")), reason, line)
+
+    def test_valid_keys_and_timestamps(self):
+        for line in (
+            "pt,a)/ 2020 {}\n",
+            "pt,a)/ 20200101000000 {}\r\n",
+            "pt,a)/ 20200101000000",
+            "dns:arquivo.pt 20090101000000 {}\n",
+            "pt,a)/?s={term} 20200101000000 {}\n",
+            "pt,a)/\u00e9 20200101000000 {}\n",
+        ):
+            self.assert_reason(line, None)
+
+    def test_invalid_timestamp(self):
+        self.assert_reason("pt,a)/ 1 {}\n", "invalid timestamp '1'")
+        self.assert_reason("pt,a)/ 202001010000001 {}\n", "invalid timestamp '202001010000001'")
+        self.assert_reason("pt,a)/ 2020-01-01 {}\n", "invalid timestamp '2020-01-01'")
+        self.assert_reason("pt,a)/ 2020\t{}\n", "invalid timestamp '2020\\t{}'")
+        self.assert_reason("pt,a)/  20200101000000 {}\n", "invalid timestamp ''")
+        self.assert_reason('"status": "200"}\n', "invalid timestamp '\"200\"}'")
+
+    def test_no_timestamp(self):
+        self.assert_reason("pt,a)/\n", "no timestamp")
+        self.assert_reason("pt,arquiv", "no timestamp")
+
+    def test_invalid_key(self):
+        self.assert_reason(" pt,a)/ 20200101000000 {}\n", "empty URL key")
+        self.assert_reason("pt,a)/\t20200101000000 {}\n", "control character in URL key")
+        self.assert_reason("pt,a)/\x1b 20200101000000 {}\n", "control character in URL key")
+
+    def test_invalid_utf8_key_is_not_rejected(self):
+        self.assertIsNone(corrupt_reason(b"pt,\xff)/ 20200101000000 {}\n"))
+
 
 class TestCdxjLineFilter(unittest.TestCase):
     """Tests for CdxjLineFilter.accept() and report()."""
@@ -82,7 +119,8 @@ class TestCdxjLineFilter(unittest.TestCase):
         self.assertIn(
             "in.cdxj:3: skipping corrupt CDXJ line (no key before the JSON block)", stderr
         )
-        self.assertIn("Skipped 2 corrupt CDXJ line(s).", stderr)
+        self.assertIn("Skipped 2 corrupt CDXJ line(s) in 1 input(s).", stderr)
+        self.assertIn("[WARNING]   in.cdxj: 2 corrupt line(s)", stderr)
 
     def test_warning_preview_strips_nuls_and_truncates(self):
         line = "\x00" * 10 + "{" + "x" * 200 + "}\n"
@@ -94,7 +132,32 @@ class TestCdxjLineFilter(unittest.TestCase):
     def test_warning_cap(self):
         _, stderr = self.run_filter([JSON_ONLY] * 5, max_warnings=2)
         self.assertEqual(stderr.count("skipping corrupt CDXJ line"), 2)
-        self.assertIn("Skipped 5 corrupt CDXJ line(s) (3 not shown).", stderr)
+        self.assertIn("Skipped 5 corrupt CDXJ line(s) (3 not shown) in 1 input(s).", stderr)
+
+    def test_warning_cap_is_per_input(self):
+        line_filter = CdxjLineFilter(max_warnings=2)
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            for source, count in (("a.cdxj", 4), ("b.cdxj", 1), ("ok.cdxj", 0)):
+                for lineno in range(1, count + 1):
+                    line_filter.accept(JSON_ONLY, source, lineno)
+                line_filter.accept(VALID, source, count + 1)
+            line_filter.report()
+        stderr_text = stderr.getvalue()
+        self.assertEqual(stderr_text.count("[WARNING] a.cdxj:"), 2)
+        self.assertEqual(stderr_text.count("[WARNING] b.cdxj:"), 1)
+        self.assertIn("Skipped 5 corrupt CDXJ line(s) (2 not shown) in 2 input(s).", stderr_text)
+        self.assertIn("[WARNING]   a.cdxj: 4 corrupt line(s)\n[WARNING]   b.cdxj: 1 ", stderr_text)
+        self.assertNotIn("ok.cdxj", stderr_text)
+        self.assertEqual(line_filter.corrupt_count, 5)
+
+    def test_summary_escapes_control_characters_in_source(self):
+        line_filter = CdxjLineFilter()
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            line_filter.accept(JSON_ONLY, "in\x1b[2J.cdxj", 1)
+            line_filter.report()
+        self.assertNotIn("\x1b", stderr.getvalue())
 
 
 class TestSortOrderChecker(unittest.TestCase):
