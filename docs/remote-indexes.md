@@ -210,6 +210,19 @@ server that compresses text files on the fly (Apache `mod_deflate`, nginx
 `gzip on`, many CDNs) still serves byte ranges of the stored file. An
 `Accept-Encoding` header set in the fsspec configuration replaces this default.
 
+### User-Agent
+
+Requests identify the tools by name and installed version, so server logs can
+tell them apart from other clients. HTTP(S) requests send
+`User-Agent: replay-cdxj-indexing-tools/<version>`. S3 requests append the same
+token to botocore's User-Agent. A User-Agent set in the fsspec configuration
+replaces these defaults:
+
+```bash
+export FSSPEC_HTTP='{"client_kwargs": {"headers": {"User-Agent": "my-indexer/2.0"}}}'
+export FSSPEC_S3='{"config_kwargs": {"user_agent_extra": "my-indexer/2.0"}}'
+```
+
 ### Proxies
 
 HTTP(S) requests ignore the `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables

@@ -180,6 +180,31 @@ class TestRemoteSearch:
         ]
         assert len(shard_gets) == 1
 
+    def test_zipnum_lookup_identifies_the_tools(self, http_server):
+        http_server.reset()
+        code, lines, _ = _search(
+            "--surt", "pt,site07)/page/0287", http_server.url("zipnum/index.idx")
+        )
+        assert code == 0 and lines
+        agents = {headers["User-Agent"] for _, headers in http_server.request_headers}
+        assert agents == {storage._user_agent()}
+
+    @pytest.mark.usefixtures("s3_endpoint")
+    def test_s3_requests_identify_the_tools(self):
+        index = f"s3://{BUCKET}/zipnum/index.idx"
+        assert _search("--surt", "pt,site07)/page/0287", index)[0] == 0
+        agents = []
+        client = storage._filesystem("s3").s3
+        client.meta.events.register(
+            "before-send.s3", lambda request, **_: agents.append(request.headers["User-Agent"])
+        )
+        code, lines, _ = _search("--surt", "pt,site07)/page/0287", index)
+        assert code == 0 and lines and agents
+        for agent in agents:
+            agent = agent.decode() if isinstance(agent, bytes) else agent
+            assert agent.startswith("aiobotocore/")
+            assert agent.endswith(f" {storage._user_agent()}")
+
     def test_adjacent_blocks_are_fetched_together(self, index_root, http_server):
         http_server.reset()
         code, lines, _ = _search(

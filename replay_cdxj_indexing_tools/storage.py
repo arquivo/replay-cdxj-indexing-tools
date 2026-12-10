@@ -20,7 +20,8 @@ the standard AWS mechanisms (environment, config profile) or fsspec configuratio
 so nothing secret ends up in command lines or log messages. HTTP redirects are
 followed only within the origin (scheme, host and port) of the requested URL, and
 HTTP requests ask for uncompressed responses, whose byte offsets are those of the
-stored file.
+stored file. Requests identify the tools as replay-cdxj-indexing-tools/<version>:
+it is the User-Agent of HTTP requests, and is appended to botocore's for S3.
 
 Environment:
     CDXJ_REMOTE_TIMEOUT  Seconds to wait for a connection or for data, for http://
@@ -38,6 +39,7 @@ import time
 from collections import OrderedDict
 from email.utils import parsedate_to_datetime
 from http import HTTPStatus
+from importlib import metadata as importlib_metadata
 from typing import (
     IO,
     Any,
@@ -81,6 +83,8 @@ _jitter = random.SystemRandom()
 # fsspec protocol for each scheme, which is also the name of the extra installing it
 _PROTOCOLS = {"http": "http", "https": "http", "s3": "s3"}
 
+_DISTRIBUTION = "replay-cdxj-indexing-tools"
+
 _filesystems: Dict[str, Any] = {}
 _filesystems_lock = threading.Lock()
 
@@ -112,6 +116,14 @@ def _env_number(
     if not minimum <= number <= maximum:  # also rejects nan
         raise ValueError(f"{name} must be between {minimum:g} and {maximum:g}, got {value!r}")
     return number
+
+
+def _user_agent() -> str:
+    """Product token identifying the tools to remote servers: name and installed version."""
+    try:
+        return f"{_DISTRIBUTION}/{importlib_metadata.version(_DISTRIBUTION)}"
+    except importlib_metadata.PackageNotFoundError:  # run from a source tree, not installed
+        return _DISTRIBUTION
 
 
 def _strip_queries(text: str) -> str:
@@ -229,7 +241,7 @@ def _redirect_guard(aiohttp: Any) -> Any:
 def _http_client_kwargs(fsspec_config: Dict[str, Any]) -> Dict[str, Any]:
     """
     aiohttp session options: the fsspec configuration, plus the timeout, the redirect
-    guard and a request for uncompressed responses.
+    guard, the User-Agent and a request for uncompressed responses.
     """
     import aiohttp  # pylint: disable=import-outside-toplevel  # optional dependency
 
@@ -238,8 +250,11 @@ def _http_client_kwargs(fsspec_config: Dict[str, Any]) -> Dict[str, Any]:
     # byte range of the stored file, and answers with the whole file instead. These are
     # session defaults, so headers from the fsspec configuration still override them.
     headers = dict(client_kwargs.get("headers") or {})
-    if not any(name.lower() == "accept-encoding" for name in headers):
+    configured = {name.lower() for name in headers}
+    if "accept-encoding" not in configured:
         headers["Accept-Encoding"] = "identity"
+    if "user-agent" not in configured:
+        headers["User-Agent"] = _user_agent()
     client_kwargs["headers"] = headers
     timeout = _env_number("CDXJ_REMOTE_TIMEOUT", _DEFAULT_TIMEOUT, 1, _MAX_TIMEOUT)
     # No total limit: streaming a large file legitimately takes long
@@ -251,6 +266,17 @@ def _http_client_kwargs(fsspec_config: Dict[str, Any]) -> Dict[str, Any]:
         _redirect_guard(aiohttp),
     ]
     return client_kwargs
+
+
+def _s3_config_kwargs(fsspec_config: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    botocore client options: the fsspec configuration, plus the tools' product token
+    after botocore's User-Agent, unless the configuration sets the User-Agent.
+    """
+    config_kwargs = dict(fsspec_config.get("s3", {}).get("config_kwargs", {}))
+    if not {"user_agent", "user_agent_extra"} & config_kwargs.keys():
+        config_kwargs["user_agent_extra"] = _user_agent()
+    return config_kwargs
 
 
 def _filesystem(scheme: str) -> Any:
@@ -272,6 +298,8 @@ def _filesystem(scheme: str) -> Any:
         kwargs: Dict[str, Any] = {}
         if protocol == "http":
             kwargs["client_kwargs"] = _http_client_kwargs(fsspec.config.conf)
+        else:
+            kwargs["config_kwargs"] = _s3_config_kwargs(fsspec.config.conf)
         fs = fsspec.filesystem(protocol, **kwargs)
         _filesystems[protocol] = fs
         return fs
