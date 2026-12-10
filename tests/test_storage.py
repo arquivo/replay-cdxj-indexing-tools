@@ -11,12 +11,15 @@ import io
 import os
 import subprocess
 import sys
+from importlib import metadata as importlib_metadata
 
 import pytest
 
 from replay_cdxj_indexing_tools import storage
 from replay_cdxj_indexing_tools.path_safety import resolve_location, url_within
 from tests.remote_servers import TOOLS, reset_filesystems, serve_directory
+
+PACKAGE_VERSION = importlib_metadata.version("replay-cdxj-indexing-tools")
 
 
 @pytest.fixture(name="missing_extras")
@@ -673,23 +676,53 @@ class TestHttpClientOptions:
         options = storage._http_client_kwargs(config)
         assert options["timeout"] is timeout
 
-    def test_uncompressed_responses_are_requested(self):
+    def test_uncompressed_responses_are_requested_with_the_tools_user_agent(self):
         pytest.importorskip("aiohttp")
         options = storage._http_client_kwargs({})
-        assert options["headers"] == {"Accept-Encoding": "identity"}
+        assert options["headers"] == {
+            "Accept-Encoding": "identity",
+            "User-Agent": f"replay-cdxj-indexing-tools/{PACKAGE_VERSION}",
+        }
 
     def test_configured_headers_are_kept(self):
         pytest.importorskip("aiohttp")
-        config = {"http": {"client_kwargs": {"headers": {"User-Agent": "indexer"}}}}
+        config = {"http": {"client_kwargs": {"headers": {"X-Index-Client": "test"}}}}
         options = storage._http_client_kwargs(config)
-        assert options["headers"] == {"User-Agent": "indexer", "Accept-Encoding": "identity"}
-        assert config["http"]["client_kwargs"]["headers"] == {"User-Agent": "indexer"}
+        assert options["headers"] == {
+            "X-Index-Client": "test",
+            "Accept-Encoding": "identity",
+            "User-Agent": storage._user_agent(),
+        }
+        assert config["http"]["client_kwargs"]["headers"] == {"X-Index-Client": "test"}
 
-    def test_configured_accept_encoding_wins(self):
+    def test_configured_accept_encoding_and_user_agent_win(self):
         pytest.importorskip("aiohttp")
-        config = {"http": {"client_kwargs": {"headers": {"accept-encoding": "gzip"}}}}
-        options = storage._http_client_kwargs(config)
-        assert options["headers"] == {"accept-encoding": "gzip"}
+        headers = {"accept-encoding": "gzip", "user-agent": "indexer"}
+        options = storage._http_client_kwargs({"http": {"client_kwargs": {"headers": headers}}})
+        assert options["headers"] == headers
+
+
+class TestUserAgent:
+    def test_names_the_tools_and_their_installed_version(self):
+        assert storage._user_agent() == f"replay-cdxj-indexing-tools/{PACKAGE_VERSION}"
+
+    def test_without_installed_metadata_names_the_tools_only(self, monkeypatch):
+        def not_installed(name):
+            raise importlib_metadata.PackageNotFoundError(name)
+
+        monkeypatch.setattr(storage.importlib_metadata, "version", not_installed)
+        assert storage._user_agent() == "replay-cdxj-indexing-tools"
+
+    def test_is_appended_to_botocore_user_agent_for_s3(self):
+        config = {"s3": {"anon": True, "config_kwargs": {"max_pool_connections": 4}}}
+        options = storage._s3_config_kwargs(config)
+        assert options == {"max_pool_connections": 4, "user_agent_extra": storage._user_agent()}
+        assert config["s3"]["config_kwargs"] == {"max_pool_connections": 4}
+
+    @pytest.mark.parametrize("option", ["user_agent", "user_agent_extra"])
+    def test_configured_s3_user_agent_wins(self, option):
+        options = storage._s3_config_kwargs({"s3": {"config_kwargs": {option: "indexer"}}})
+        assert options == {option: "indexer"}
 
 
 @pytest.fixture(name="fsspec_http_config")
@@ -728,6 +761,14 @@ class TestCompressingServer:
         for _, headers in server.request_headers:
             assert headers["X-Index-Client"] == "test"
             assert headers["Accept-Encoding"] == "identity"
+            assert headers["User-Agent"] == storage._user_agent()
+
+    def test_configured_user_agent_is_sent(self, served, fsspec_http_config):
+        server, _ = served
+        fsspec_http_config({"headers": {"User-Agent": "indexer"}})
+        with storage.open_input(server.url("small.txt"), "rb") as fh:
+            assert fh.read() == b"first\nsecond\nthird"
+        assert {headers["User-Agent"] for _, headers in server.request_headers} == {"indexer"}
 
     def test_configured_accept_encoding_overrides_the_default(self, served, fsspec_http_config):
         server, _ = served
