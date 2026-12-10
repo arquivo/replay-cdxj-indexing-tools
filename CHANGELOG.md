@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v1.8.0 (2026-12-10)
+
+### Features
+
+- Identify the tools with a User-Agent when reading remote indexes
+  ([`dfcd799`](https://github.com/arquivo/replay-cdxj-indexing-tools/commit/dfcd799497f2fa6f724a30c89b0e761ea380dd6e))
+
+
 ## v1.7.0 (2026-12-09)
 
 ### Features
